@@ -1,0 +1,79 @@
+import os
+import requests
+from flask import Flask, request
+from telegram import Update
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+
+# Get these from environment variables on Render
+TOKEN = os.environ.get('BOT_TOKEN')
+app = Flask(__name__)
+
+# Auto-reply rules - edit these
+AUTO_REPLIES = {
+    "hi": "Hello! 👋 How can I help you?",
+    "hello": "Hey there! Type /search to look up stuff",
+    "price": "Our pricing starts at $0. Check /help for details",
+}
+
+# Default reply when no keyword matches
+DEFAULT_REPLY = "I didn't get that. Try /help or /search your question"
+
+# Search function using DuckDuckGo
+def search_web(query):
+    url = f"https://api.duckduckgo.com/?q={query}&format=json&no_html=1&skip_disambig=1"
+    try:
+        data = requests.get(url, timeout=5).json()
+        if data.get('AbstractText'):
+            return data['AbstractText']
+        elif data.get('RelatedTopics'):
+            return data['RelatedTopics'][0]['Text']
+        else:
+            return "No results found. Try different keywords."
+    except:
+        return "Search failed. Try again later."
+
+# /start command
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Bot is online 24/7! 🤖\nType /help for commands")
+
+# /help command
+async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("/search <topic> - Search the web\nJust message me and I'll auto-reply to keywords!")
+
+# /search command
+async def search_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not context.args:
+        await update.message.reply_text("Usage: /search python tutorials")
+        return
+    query = ' '.join(context.args)
+    result = search_web(query)
+    await update.message.reply_text(f"🔍 Results for '{query}':\n\n{result}")
+
+# Auto-reply to regular messages
+async def auto_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.lower()
+    for keyword, reply in AUTO_REPLIES.items():
+        if keyword in text:
+            await update.message.reply_text(reply)
+            return
+    await update.message.reply_text(DEFAULT_REPLY)
+
+# Set up bot
+application = Application.builder().token(TOKEN).build()
+application.add_handler(CommandHandler("start", start))
+application.add_handler(CommandHandler("help", help_cmd))
+application.add_handler(CommandHandler("search", search_cmd))
+application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_reply))
+
+@app.route('/', methods=['POST'])
+def webhook():
+    update = Update.de_json(request.get_json(force=True), application.bot)
+    application.process_update(update)
+    return 'ok'
+
+@app.route('/')
+def index():
+    return 'Bot is running!'
+
+if __name__ == '__main__':
+    app.run()
